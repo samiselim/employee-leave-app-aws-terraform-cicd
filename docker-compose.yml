@@ -3,8 +3,8 @@ version: '3.8'
 services:
   # 1. The Express.js backend application service
   backend:
-    # Replace with your actual ECR or Docker Hub backend repository URL
-    image: 520557389723.dkr.ecr.eu-west-1.amazonaws.com/dev-backend:latest
+    # AWS_ACCOUNT_ID / AWS_REGION are exported by the deploy workflow
+    image: ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/dev-backend:latest
     container_name: leavetrack_backend
     restart: always
     ports:
@@ -15,8 +15,8 @@ services:
 
   # 2. The Vite/React frontend application service
   frontend:
-    # Replace with your actual ECR or Docker Hub frontend repository URL
-    image: 520557389723.dkr.ecr.eu-west-1.amazonaws.com/dev-frontend:latest
+    # AWS_ACCOUNT_ID / AWS_REGION are exported by the deploy workflow
+    image: ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/dev-frontend:latest
     container_name: leavetrack_frontend
     restart: always
     ports:

@@ -308,7 +308,7 @@ resource "aws_route53_record" "app" {
   name    = "digilians.com"
   type    = "A"
   ttl     = 300
-  
+
   # Point directly to the EC2 instance's auto-assigned public IP
   records = [aws_instance.web.public_ip]
 }

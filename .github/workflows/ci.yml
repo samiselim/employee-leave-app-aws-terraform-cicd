@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate -no-color
+
+  smoke-test:
+    name: build + smoke test (docker compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the local stack
+        run: docker compose -f docker-compose.local.yml up --build -d
+      - name: Wait for API health
+        run: |
+          for _ in $(seq 1 30); do
+            curl -fs localhost:8000/health && exit 0
+            sleep 2
+          done
+          docker compose -f docker-compose.local.yml logs backend
+          exit 1
+      - name: Register, log in, submit a leave request
+        run: |
+          set -euo pipefail
+          J='Content-Type: application/json'
+          curl -fs -X POST localhost:8000/api/auth/register -H "$J" \
+            -d '{"username":"Ci User","email":"ci@example.com","password":"Password123!"}'
+          TOKEN=$(curl -fs -X POST localhost:8000/api/auth/login -H "$J" \
+            -d '{"email":"ci@example.com","password":"Password123!"}' | jq -r .token)
+          curl -fs -X POST localhost:8000/api/leaves/submit -H "Authorization: Bearer $TOKEN" -H "$J" \
+            -d '{"type":"Annual","startDate":"2030-01-10","endDate":"2030-01-12"}'
+          curl -fs -o /dev/null localhost:8080/
+      - name: Tear down
+        if: always()
+        run: docker compose -f docker-compose.local.yml down -v

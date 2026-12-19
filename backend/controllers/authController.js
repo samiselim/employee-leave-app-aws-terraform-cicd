@@ -46,9 +46,12 @@ const register = async (req, res) => {
       role: role || "employee"
     });
 
+    // Never return the password hash to the client
+    const { password: _password, ...safeUser } = user.toJSON();
+
     res.status(201).json({
       msg: "User registered successfully",
-      user
+      user: safeUser
     });
 
   } catch (err) {

@@ -35,7 +35,7 @@ jobs:
       # 2. Extract Git Commit SHA for unique image tagging
       - name: Set Short Git Commit SHA
         id: vars
-        run: echo "sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       # 3. Configure AWS Credentials
       - name: Configure AWS Credentials

@@ -1,138 +1,112 @@
-# 🏢 Enterprise Full-Stack AWS DevOps Platform
+# Employee Leave Management App: AWS, Terraform & CI/CD
 
-An enterprise-ready, production-grade DevOps template for containerized web applications on AWS. 
+**A full-stack leave-request app (employees request, managers approve, admins manage teams), shipped to AWS with Terraform-managed infrastructure, security-scanned image builds and one-click deployments.**
 
-This platform manages a full-stack Employee Leave Management application (**React SPA + Node.js API**) powered by **AWS RDS PostgreSQL** and deployed on a **Single EC2 instance** serving traffic directly via **AWS Route 53 DNS**.
+[![CI](https://github.com/samiselim/employee-leave-app-aws-terraform-cicd/actions/workflows/ci.yml/badge.svg)](https://github.com/samiselim/employee-leave-app-aws-terraform-cicd/actions/workflows/ci.yml)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
----
+```mermaid
+flowchart LR
+    user([Users]) -->|"app domain<br/>(Route 53 A-record)"| ec2
 
-## 📐 Cloud Architecture
+    subgraph AWS["AWS (Terraform: infra/)"]
+        subgraph VPC["VPC (public subnets, 2 AZs)"]
+            ec2["EC2 (Amazon Linux 2023)<br/>Docker Compose:<br/>nginx + React SPA → Express API"]
+            rds[("RDS PostgreSQL 15<br/>not publicly accessible<br/>SG: EC2 only")]
+        end
+        ecr[(ECR: backend / frontend)]
+        sm[Secrets Manager<br/>DB credentials]
+    end
 
-The system routes traffic directly to the EC2 container host via an A-record in AWS Route 53. The EC2 instance runs both the frontend and backend services using Docker Compose, with secure database storage isolated in AWS RDS PostgreSQL:
+    ec2 -->|Sequelize| rds
+    sm -.-> rds
+    ecr -->|docker compose pull| ec2
 
-
-![AWS Cloud Architecture](architecture.png)
----
-
-## 📁 Repository Structure
-
-```text
-root/
-│
-├── backend/                  # Express API Backend
-│   ├── Dockerfile            # Multi-stage image build definitions
-│   ├── app.js                # Express app entry (Sequelize Sync)
-│   ├── package.json          # Dependencies (Sequelize, PG)
-│   ├── config/               # Database connection configs (Sequelize objects)
-│   ├── controllers/          # API logical handlers (Sequelize queries)
-│   ├── middleware/           # JWT verification & role validation
-│   ├── models/               # Sequelize PostgreSQL schemas
-│   └── routes/               # Express routing definitions
-│
-├── frontend/                 # React Frontend Client
-│   ├── Dockerfile            # Node build stage + Nginx static server
-│   ├── nginx.conf            # Proxy routing for /api and React Router
-│   ├── package.json          # Vite + React dependencies
-│   ├── vite.config.js        # Dev proxy configs
-│   ├── public/               
-│   └── src/                  
-│
-├── infra/                    # Modular Infrastructure (Terraform)
-│   ├── environments/         
-│   │   ├── dev.tfvars        # Development environment variables
-│   │   └── prod.tfvars       # Production environment variables
-│   │
-│   └── modules/              # Shared infrastructure components
-│       ├── vpc/              # Isolated VPC, Subnets, Gateway setups
-│       ├── rds/              # RDS PostgreSQL Instance
-│       └── ecr/              # Docker Registry Repositories
-│
-├── docker-compose.yml        # Multi-container deployment configuration
-└── .github/
-    └── workflows/            # GitHub Actions CI/CD workflows
-        ├── infra.yml         # Terraform pipeline (plan, apply, destroy)
-        ├── build.yml         # Docker build, Trivy scan, and ECR push
-        ├── deploy.yml        # Direct SSH deployment and container restart
-        └── sonarqube.yml     # Code quality scanning via SonarCloud
+    subgraph GHA[GitHub Actions]
+        infra[infra.yml<br/>plan / apply / destroy] 
+        build[build.yml<br/>build → Trivy → push]
+        deploy[deploy.yml<br/>SCP + SSH]
+        sonar[sonarqube.yml<br/>SonarCloud]
+    end
+    infra --> AWS
+    build --> ecr
+    deploy --> ec2
 ```
 
----
+![API demo: register, log in, request leave](docs/demo.gif)
 
-## 🐳 Getting Started (Local Development)
+<!-- TODO(sami): record docs/ui.gif (≤20 s): employee submits a leave request → manager approves it in the dashboard. Use the local stack below. -->
 
-### Prerequisites
-- [Docker](https://www.docker.com/) and Docker Compose installed locally.
+## Problem
 
-### 1. Run the Platform
-Spin up the local PostgreSQL database, backend Express API, and frontend Nginx client:
+Many small companies still track leave in spreadsheets and email threads: requests get lost, balances drift, and managers can't see who's off. This app gives each role a clear workflow, and the delivery setup around it shows how to run such an app on AWS reliably and cheaply.
+
+## Architecture
+
+Full diagram: [`architecture.png`](architecture.png)
+
+| Layer | Implementation |
+|---|---|
+| Frontend | React (Vite) SPA served by nginx, which proxies `/api` to the backend |
+| Backend | Node.js / Express, JWT auth, role checks (`employee`, `manager`, `admin`), Joi validation, Sequelize ORM |
+| Database | PostgreSQL: **RDS** (no public endpoint; port 5432 open only to the EC2 security group), a container locally |
+| Compute | One EC2 instance running both containers with Docker Compose (bootstrapped by `infra/user_data.sh`) |
+| Networking | VPC with public subnets in two AZs (`terraform-aws-modules/vpc`, no NAT gateway), security groups, a Route 53 A-record |
+| Environments | `dev` / `prod` via `infra/environments/*.tfvars` + separate S3 state backends (`backend_dev.hcl`, `backend_prod.hcl`); prod turns on RDS Multi-AZ |
+
+## Tech stack
+
+React · Vite · nginx · Node.js · Express · JWT · Sequelize · PostgreSQL · Docker / Docker Compose · Terraform (AWS VPC, EC2, RDS, ECR, Route 53, Secrets Manager modules) · GitHub Actions · Trivy · SonarCloud
+
+## How it works
+
+1. **Infra** (`infra.yml`, manual): choose `dev`/`prod` and `plan`/`apply`/`destroy`. Terraform builds the VPC, ECR repositories, RDS (credentials read from Secrets Manager), the EC2 host and the DNS record.
+2. **Build** (`build.yml`, manual): builds the chosen images with Buildx, tags them with the short commit SHA, and **fails if Trivy finds a CRITICAL vulnerability**. Only then are the images pushed to ECR.
+3. **Deploy** (`deploy.yml`, manual): copies `docker-compose.yml` to the host over SCP, then over SSH logs in to ECR, runs `docker compose pull` and restarts the containers.
+4. **Quality** (`sonarqube.yml`): SonarCloud analysis on every pull request.
+5. **CI** (`ci.yml`, every push): `terraform fmt`/`validate` plus an end-to-end smoke test that builds both images, starts the stack, registers a user, logs in and submits a leave request.
+
+## Quickstart (local, verified)
+
 ```bash
-docker compose up --build
+git clone https://github.com/samiselim/employee-leave-app-aws-terraform-cicd && cd employee-leave-app-aws-terraform-cicd
+docker compose -f docker-compose.local.yml up --build
 ```
 
-### 2. Access Ports
-- **Frontend SPA Client**: [http://localhost](http://localhost) (Port 80)
-- **Backend API Server**: [http://localhost:8000](http://localhost:8000) (Check health status at [http://localhost:8000/health](http://localhost:8000/health))
-- **PostgreSQL Database**: Port `5432`
+- App: http://localhost:8080 · API: http://localhost:8000 (health: `/health`)
+- Try the approval flow: sign up a **manager**, an **employee** and an **admin** → as admin, open **Admin Dashboard** and assign the employee to the manager → as employee, submit a request → as manager, approve it.
+- Note: usernames must contain a first and last name.
 
----
+**Deploy to AWS** (needs your own account; untested in this refresh):
 
-## 🧪 Testing the Leave Approval Workflow (Locally)
-
-Because the database starts fresh and empty, you must register the accounts and assign the manager role to test the approval dashboard:
-
-1. **Register a Manager**: Navigate to [http://localhost](http://localhost), sign up, and select **`manager`** as your role.
-2. **Register an Employee**: Sign up another user with the default **`employee`** role.
-3. **Register an Admin**: Sign up a third user with the **`admin`** role.
-4. **Assign the Manager**:
-   - Log in as the **admin**.
-   - Navigate to the **Admin Dashboard** tab in the header.
-   - Click **Edit** next to the employee account and select the **manager account** from the dropdown menu to link them. Click Save.
-5. **Raise a Leave Request**:
-   - Log out and log back in as the **employee**.
-   - Fill out and submit a new leave request (e.g. Annual Leave).
-6. **Approve the Request**:
-   - Log back in as the **manager**.
-   - Go to your Manager Dashboard. The employee's request will appear in your pending reviews list, allowing you to **Approve** or **Reject** it.
-
----
-
-## ☁️ Terraform Deployment (`infra/`)
-
-### Setup Prerequisites (Bootstrap)
-Terraform states are stored remotely to ensure team collaboration.
-1. Configure your AWS credentials using GitHub Secrets (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`).
-2. Edit your target environment variable files (e.g., [`infra/environments/dev.tfvars`](infra/environments/dev.tfvars)) with the desired configurations.
-
-### Initialize & Apply
-You can run this manually from the environment subdirectory, or rely on the `infra.yml` GitHub Action:
 ```bash
-# Initialize with dynamic backend values
-terraform init -backend-config="backend_dev.hcl"
-
-# Deploy Resources
+cd infra
+terraform init -backend-config=backend_dev.hcl
 terraform apply -var-file=environments/dev.tfvars
 ```
 
+Then add the repository secrets used by the workflows (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ACCOUNT_ID`, `EC2_IP`, `SSH_PRIVATE_KEY`, `SONAR_TOKEN`) and run **build** → **deploy**. Create a `db-credentials` secret in Secrets Manager first, and an `.env` file (DB_* and `JWT_SECRET`) in `/home/ec2-user/app` on the host.
+
+## Engineering decisions
+
+- **Single EC2 + Docker Compose instead of ALB/ECS:** the history shows the ALB module was deliberately removed. For an internal tool with modest traffic, one instance behind DNS is much cheaper and simpler to run, while RDS still keeps the data durable.
+- **Managed database, locked down by security group:** PostgreSQL runs on RDS (Multi-AZ in prod) with no public endpoint, and only the app's security group can reach it. Skipping private subnets avoids NAT gateway costs.
+- **Secrets out of code:** DB credentials come from AWS Secrets Manager (infra) and a host-side `.env` (runtime). Images and Terraform never contain them.
+- **Fail-fast image security:** Trivy blocks any image with CRITICAL CVEs before it reaches ECR.
+- **Separate state per environment:** dev and prod can't overwrite each other's Terraform state.
+
+## What I'd improve next
+
+- Switch the workflows from static AWS keys to GitHub OIDC, and restrict SSH (currently open to `0.0.0.0/0` for the deploy runner) with SSM Session Manager instead.
+- Move RDS into private subnets once the budget allows a NAT gateway / VPC endpoints.
+- Add a health check + automatic rollback to the deploy step, and run HTTPS (ACM + ALB, or Caddy/Let's Encrypt on the host).
+- Use migrations instead of `sequelize.sync({ alter: true })` at startup.
+- Add unit/API tests for the leave-balance logic.
+
 ---
 
-## 🛠️ CI/CD Pipelines (GitHub Actions)
+<sub>Originally built as my mid-term project in the Digilians DevOps program.</sub>
 
-Deployments are fully automated using GitHub Actions and authenticated via securely stored AWS Access Keys.
+## License
 
-### 1. Infrastructure Pipeline (`infra.yml`)
-- **Trigger**: Manual (`workflow_dispatch`).
-- **Inputs**: Environment (`dev` or `prod`) and Action (`plan`, `apply`, or `destroy`).
-- **Function**: Validates infrastructure configurations and builds or tears down the target environment automatically.
-
-### 2. Build Pipeline (`build.yml`)
-- **Trigger**: Manual (`workflow_dispatch`).
-- **Security Check**: Initiates a **Trivy Container Scan**. Fails the pipeline if any `CRITICAL` vulnerability is discovered.
-- **Function**: Builds, tags, and pushes frontend and backend images to AWS ECR.
-
-### 3. Deploy Pipeline (`deploy.yml`)
-- **Trigger**: Manual (`workflow_dispatch`).
-- **Function**: Uses SCP to copy the `docker-compose.yml` to the EC2 host. Opens an SSH connection to the EC2 instance, pulls the latest code, authenticates with AWS ECR, and executes `docker compose pull && docker compose up -d` to seamlessly restart containers with the newly built images.
-
-### 4. Code Quality Pipeline (`sonarqube.yml`)
-- **Trigger**: Automatic on Pull Requests and manual dispatch.
-- **Function**: Uploads code to **SonarCloud** for static code analysis, vulnerability scanning, and quality gate enforcement.
+[MIT](LICENSE)
